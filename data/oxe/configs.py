@@ -724,4 +724,33 @@ OXE_DATASET_CONFIGS = {
         "state_encoding": StateEncoding.POS_EULER,
         "action_encoding": ActionEncoding.EEF_POS,
     },
+    ########################### OWN CONFIG #################################
+    "banana_rlds/1.0.0": {
+        # These are field names your transform will read from each sample
+        "image_obs_keys":   {"primary": "image", "secondary": None, "wrist": "wrist_image"},
+        "depth_obs_keys":   {"primary": None,   "secondary": None,  "wrist": None},
+        
+        # These are symbolic names your transform will assemble for the model.
+        # If your 'state' is an 8-dim [x,y,z,qx,qy,qz,qw,grip] vector, map it to these two “logical” names:
+        "state_obs_keys": [
+            "base_pose_tool_reached",   # -> EEF pos+quat (7 numbers) in xyzw order
+            "gripper_closed",           # -> scalar in {0,1} (or float)
+        ],
+            
+        # Pick encodings that match what you ACTUALLY have:
+        "state_encoding":  StateEncoding.POS_QUAT,
+        "action_encoding": ActionEncoding.EEF_POS,   # change to JOINT_POS if yours are joint deltas
+    },
+    "banana_libero_like/1.0.0": {
+        "image_obs_keys": {
+            "primary": "image",
+            "secondary": None,
+            "wrist": "wrist_image",
+        },
+        "depth_obs_keys": {"primary": None, "secondary": None, "wrist": None},
+        "state_obs_keys": ["EEF_state", None, "gripper_state"],
+        "state_encoding": StateEncoding.POS_EULER,
+        "action_encoding": ActionEncoding.EEF_POS,
+    },
+
 }

@@ -16,6 +16,8 @@ from . import obs_transforms, traj_transforms
 import tensorflow as tf
 import tensorflow_datasets as tfds
 import dlimp as dl
+from dlimp.dataset import DLataset
+from dlimp import vmap
 
 from .utils import goal_relabeling, task_augmentation
 from .utils.data_utils import (
@@ -52,7 +54,7 @@ def make_dataset_from_rlds(
     action_normalization_mask: Optional[List[bool]] = None,
     num_parallel_reads: int = tf.data.AUTOTUNE,
     num_parallel_calls: int = tf.data.AUTOTUNE,
-) -> Tuple[dl.DLataset, dict]:
+    ) -> Tuple[DLataset, dict]:
     """
     This function is responsible for loading a specific RLDS dataset from storage and getting it into a standardized
     format. Yields a dataset of trajectories. Does not include CPU-intensive operations.
@@ -198,7 +200,7 @@ def make_dataset_from_rlds(
         with tf.io.gfile.GFile(dataset_statistics, "r") as f:
             dataset_statistics = json.load(f)
     elif dataset_statistics is None:
-        full_dataset = dl.DLataset.from_rlds(builder, split="all", shuffle=False, num_parallel_reads=num_parallel_reads).traj_map(
+        full_dataset = DLataset.from_rlds(builder, split="all", shuffle=False, num_parallel_reads=num_parallel_reads).traj_map(
             restructure, num_parallel_calls
         )
         # tries to load from cache, otherwise computes on the fly
@@ -230,7 +232,8 @@ def make_dataset_from_rlds(
 
     split = "train" if train else "val"
 
-    dataset = dl.DLataset.from_rlds(builder, split=split, shuffle=shuffle, num_parallel_reads=num_parallel_reads, shuffle_seed=shuffle_seed)
+    dataset = DLataset.from_rlds(builder, split=split, shuffle=shuffle, num_parallel_reads=num_parallel_reads,)
+    #  shuffle_seed=shuffle_seed
 
     dataset = dataset.traj_map(restructure, num_parallel_calls)
     dataset = dataset.traj_map(
@@ -244,7 +247,7 @@ def make_dataset_from_rlds(
     return dataset, dataset_statistics
 
 def apply_trajectory_transforms(
-    dataset: dl.DLataset,
+    dataset: DLataset,
     *,
     train: bool,
     goal_relabeling_strategy: Optional[str] = None,
@@ -259,7 +262,7 @@ def apply_trajectory_transforms(
     task_augment_strategy: Optional[str] = None,
     task_augment_kwargs: dict = {},
     num_parallel_calls: int = tf.data.AUTOTUNE,
-) -> dl.DLataset:
+) -> DLataset:
     """
     Applies common transforms that happen at a trajectory level. Such transforms are usually some sort of "relabeling"
     (e.g., filtering, chunking, adding goals, dropping keys).
@@ -348,7 +351,7 @@ def apply_trajectory_transforms(
     return dataset
 
 def apply_per_dataset_frame_transforms(
-    dataset: dl.DLataset,
+    dataset: DLataset,
     chunk_filter_fn: Optional[Callable] = None,
 ):
     """
@@ -362,14 +365,14 @@ def apply_per_dataset_frame_transforms(
     return dataset
 
 def apply_frame_transforms(
-    dataset: dl.DLataset,
+    dataset: DLataset,
     *,
     train: bool,
     image_augment_kwargs: Union[Dict, Dict[str, Dict]] = {},
     resize_size: Union[Tuple[int, int], Dict[str, Tuple[int, int]]] = {},
     depth_resize_size: Union[Tuple[int, int], Dict[str, Tuple[int, int]]] = {},
     num_parallel_calls: int = tf.data.AUTOTUNE,
-) -> dl.DLataset:
+) -> DLataset:
     """
     Applies common transforms that happen at a frame level. These transforms are usually more CPU-intensive, (e.g.,
     decoding or resizing images).
@@ -395,7 +398,7 @@ def apply_frame_transforms(
     # it to the chunked "observation" dict as well as the non-chunked "task" dict
     def apply_obs_transform(fn: Callable[[Dict], Dict], frame: Dict) -> Dict:
         frame["task"] = fn(frame["task"])
-        frame["observation"] = dl.vmap(fn)(frame["observation"])
+        frame["observation"] = vmap(fn)(frame["observation"])
         return frame
 
     # Decode + resize images (and depth images)
@@ -474,7 +477,7 @@ def build_interleaved_dataset(
     traj_transform_threads: Optional[int] = None,
     traj_read_threads: Optional[int] = None,
     **args,
-) -> dl.DLataset:
+) -> DLataset:
     """
     Creates an interleaved dataset from list of dataset configs (kwargs). Returns a dataset of batched frames.
 
@@ -546,7 +549,7 @@ def build_interleaved_dataset(
         datasets.append(dataset)
 
     # Interleave at the Frame Level
-    dataset: dl.DLataset = dl.DLataset.sample_from_datasets(datasets, weights, seed=shuffle_seed)
+    dataset: DLataset = DLataset.sample_from_datasets(datasets, weights, seed=shuffle_seed)
 
     # Validation =>> fix a single shuffle buffer of data and cache it in RAM; prevents gradual memory increase!
     if not train:

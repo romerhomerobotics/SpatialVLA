@@ -1004,6 +1004,133 @@ def fastumi_dataset_transform(trajectory: Dict[str, Any]) -> Dict[str, Any]:
 def simpler_env_dataset_transform(trajectory: Dict[str, Any]) -> Dict[str, Any]:
     return trajectory
 
+###################### Own Overfit transform ###############################
+def _ensure_flat_time_major(traj: Dict[str, Any]) -> Dict[str, Any]:
+    """Accepts either:
+       A) {'observation': {...}, 'action': ..., ...}  (already flat)
+       B) {'steps': {'observation': {...}, 'action': ..., ...}, ...}
+       Returns flat dict with time-major tensors.
+    """
+    if "steps" in traj:
+        steps = traj["steps"]
+        obs = steps["observation"]
+        flat = {
+            "observation": {
+                "image": tf.cast(obs["image"], tf.uint8),            # (T,H,W,3)
+                "wrist_image": tf.cast(
+                    obs["wrist_image"] if "wrist_image" in obs else obs["image"],
+                    tf.uint8
+                ),
+                "state": tf.cast(obs["state"], tf.float32),          # (T,S)
+                # normalize task → [T] tf.string
+                "task": (
+                    obs["task"] if tf.rank(obs["task"]) == 1
+                    else tf.repeat(obs["task"], tf.shape(obs["state"])[0])
+                ),
+            },
+            "action": tf.cast(steps["action"], tf.float32),          # (T,A)
+            # carry along episode_id if present (string/bytes → scalar)
+            "episode_id": traj.get("episode_id", None),
+        }
+        return flat
+    else:
+        # Already flat
+        obs = traj["observation"]
+        flat = {
+            "observation": {
+                "image": tf.cast(obs["image"], tf.uint8),
+                "wrist_image": tf.cast(obs.get("wrist_image", obs["image"]), tf.uint8),
+                "state": tf.cast(obs["state"], tf.float32),
+                "task": (
+                    obs["task"] if "task" in obs else
+                    tf.repeat(tf.constant("", dtype=tf.string), tf.shape(obs["state"])[0])
+                ),
+            },
+            "action": tf.cast(traj["action"], tf.float32),
+            "episode_id": traj.get("episode_id", None),
+        }
+        # ensure task is [T]
+        if tf.rank(flat["observation"]["task"]) == 0:
+            T = tf.shape(flat["observation"]["state"])[0]
+            flat["observation"]["task"] = tf.repeat(flat["observation"]["task"], T)
+        return flat
+
+###################### Universal Banana transform ###############################
+def banana_transform(trajectory: Dict[str, Any]) -> Dict[str, Any]:
+    """Works with either raw TFDS episode (with 'steps') or a flattened trajectory."""
+    traj = _ensure_flat_time_major(trajectory)
+    obs  = traj["observation"]
+
+    image = tf.cast(obs["image"], tf.uint8)                 # (T,H,W,3)
+    wrist = tf.cast(obs["wrist_image"], tf.uint8)           # (T,H,W,3)
+    state = tf.cast(obs["state"], tf.float32)               # (T,S)
+    act   = tf.cast(traj["action"], tf.float32)             # (T,A)
+
+    T = tf.shape(state)[0]
+    S = tf.shape(state)[1]
+    A = tf.shape(act)[1]
+
+    # State -> EEF pose + gripper
+    pos       = state[:, 0:3]
+    quat_xyzw = state[:, 3:7]                   # keep xyzw (change if your model expects wxyz)
+    eef_state = tf.concat([pos, quat_xyzw], -1) # (T,7)
+    grip      = tf.where(S > 7, state[:, 7:8], tf.zeros([T,1], tf.float32))
+
+    # Action: drop last dim (your testing choice). If A==1, keep it.
+    action_out = act[:, :-1]
+
+    # Language instruction: [T] tf.string
+    task = obs.get("task", tf.repeat(tf.constant("", tf.string), T))
+    if tf.rank(task) == 0:
+        task = tf.repeat(task, T)
+    language_instruction = task
+
+    # _traj_index: use provided, or hash episode_id, else zeros
+    if "_traj_index" in traj:
+        traj_index = tf.cast(traj["_traj_index"], tf.int64)
+        if tf.rank(traj_index) == 0:
+            traj_index = tf.repeat(traj_index, T)
+    else:
+        eid = traj.get("episode_id", None)
+        if eid is None:
+            traj_index = tf.zeros([T], tf.int64)
+        else:
+            # normalize to string then stable hash → int64, then [T]
+            eid_str = tf.strings.as_string(eid) if eid.dtype.is_integer else tf.cast(eid, tf.string)
+            bucket  = tf.strings.to_hash_bucket_fast(eid_str, 2**31 - 1)
+            traj_index = tf.cast(bucket, tf.int64)
+            if tf.rank(traj_index) == 0:
+                traj_index = tf.repeat(traj_index, T)
+
+    return {
+        "observation": {
+            "image": image,
+            "wrist_image": wrist,
+            "EEF_state": eef_state,     # (T,7)
+            "gripper_state": grip,      # (T,1)
+        },
+        "action": action_out,           # (T, A-1) or (T,A)
+        "language_instruction": language_instruction,  # (T,) tf.string
+        "_traj_index": traj_index,      # (T,) int64
+    }
+
+def banana_libero_dataset_transform(trajectory: Dict[str, Any]) -> Dict[str, Any]:
+    # gripper action is in -1 (open)...1 (close) --> clip to 0...1, flip --> +1 = open, 0 = close
+    gripper_action = trajectory["action"][:, -1:]
+    gripper_action = invert_gripper_actions(tf.clip_by_value(gripper_action, 0, 1))
+
+    trajectory["action"] = tf.concat(
+        [
+            trajectory["action"][:, :6],
+            gripper_action,
+        ],
+        axis=1,
+    )
+    trajectory["observation"]["EEF_state"] = trajectory["observation"]["state"][:, :6]
+    trajectory["observation"]["gripper_state"] = trajectory["observation"]["state"][
+        :, -2:
+    ]  # 2D gripper state
+    return trajectory
 
 # === Registry ===
 OXE_STANDARDIZATION_TRANSFORMS = {
@@ -1084,4 +1211,8 @@ OXE_STANDARDIZATION_TRANSFORMS = {
     "libero_object_no_noops/1.0.0": libero_dataset_transform,
     "libero_goal_no_noops/1.0.0": libero_dataset_transform,
     "libero_10_no_noops/1.0.0": libero_dataset_transform,
+    ### OVERFIT Banana
+    "banana_rlds/1.0.0": banana_transform,
+    "banana_libero_like/1.0.0":banana_libero_dataset_transform,
+
 }

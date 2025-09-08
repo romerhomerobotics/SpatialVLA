@@ -11,6 +11,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import dlimp as dl
+import dlimp.transforms as dl_transforms
 import numpy as np
 import tensorflow as tf
 from tqdm import tqdm
@@ -66,7 +67,7 @@ def normalize_action_and_proprio(
             mask = metadata[key].get(
                 "mask", tf.ones_like(metadata[key]["mean"], dtype=tf.bool)
             )
-            traj = dl.transforms.selective_tree_map(
+            traj = dl_transforms.selective_tree_map(
                 traj,
                 match=lambda k, _: k == traj_key,
                 map_fn=lambda x: tf.where(
@@ -87,7 +88,7 @@ def normalize_action_and_proprio(
             mask = metadata[key].get(
                 "mask", tf.ones_like(metadata[key]["min"], dtype=tf.bool)
             )
-            traj = dl.transforms.selective_tree_map(
+            traj = dl_transforms.selective_tree_map(
                 traj,
                 match=lambda k, _: k == traj_key,
                 map_fn=lambda x: tf.where(
@@ -99,7 +100,7 @@ def normalize_action_and_proprio(
 
             # Note (Moo Jin): Map unused action dimensions (i.e., dimensions where min == max) to all 0s.
             zeros_mask = metadata[key]["min"] == metadata[key]["max"]
-            traj = dl.transforms.selective_tree_map(
+            traj = dl_transforms.selective_tree_map(
                 traj,
                 match=lambda k, _: k == traj_key,
                 map_fn=lambda x: tf.where(zeros_mask, 0.0, x),
@@ -242,7 +243,7 @@ def save_normalized_statistic(df: pd.DataFrame, fig, gaussian_statistic, save_pa
             print(f"Error removing directory {save_path}: {rm_error}")
 
 def get_dataset_statistics(
-    dataset: dl.DLataset,
+    dataset, # : dl.DLataset
     hash_dependencies: Tuple[str, ...],
     save_dir: Optional[str] = None,
 ) -> Dict:
