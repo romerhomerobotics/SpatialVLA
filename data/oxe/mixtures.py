@@ -219,7 +219,7 @@ OXE_EXCLUDE_MIXTURE: Dict[str, List[str]] = {
 }
 # For fine-tuning on Overfit banana
 # Weight only our dataset disregard others
-OXE_NAMED_MIXTURES.update({
+#OXE_NAMED_MIXTURES.update({
     # Fine-tune only on your RLDS dataset
     #"banana_ft_only": [
     #    ("banana_rlds/1.0.0", 1.0),   # (builder name/version) + weight
@@ -227,10 +227,18 @@ OXE_NAMED_MIXTURES.update({
     #"libero_spatial" : [
     #    ("libero_spatial_no_noops/1.0.0", 1.0)
     #]
-    "banana_libero_like" : [
-        ('banana_libero_like/1.0.0', 1.0)
-    ]
+    #"banana_libero_like" : [
+    #    ('banana_libero_like/1.0.0', 1.0)
+    #]
 
+#})
+
+OXE_NAMED_MIXTURES.update({
+    "sponge_pick_place_mix" : [
+        ("sponge_pick_place/1.0.0", 0.8),
+        ("sponge_pick_place_from_basket/1.0.0", 1.0)
+    ],
+    "sponge_pick_place_basket_only": [
+        ("sponge_pick_place_from_basket/1.0.0", 1.0)
+    ],
 })
-
-

@@ -36,6 +36,21 @@ from model import (
     SpatialVLAProcessor,
     SpatialActionTokenizer,
 )
+import wandb
+from transformers import TrainerCallback
+
+class LogAllToWandbCallback(TrainerCallback):
+    def on_train_begin(self, args, state, control, **kwargs):
+        if args.should_log and not wandb.run:
+            wandb.init(project=os.getenv("WANDB_PROJECT","spatialvla"),
+                       name=(getattr(args,"run_name",None) or os.path.basename(args.output_dir)))
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if args.should_log and logs and wandb.run:
+            payload = dict(logs)
+            payload.setdefault("epoch", state.epoch)
+            payload.setdefault("global_step", state.global_step)
+            wandb.log(payload, step=state.global_step)
+
 replace_train_dataloader()
 replace_compute_loss()
 replace_train_sampler()
@@ -195,6 +210,27 @@ def main():
 
     # 1. initializing models and load tokenizer
     _processor = SpatialVLAProcessor.from_pretrained(model_args.model_name_or_path, local_files_only=True)
+    # Overwrite the intrinsic config with ours
+    _processor.intrinsic_config= {
+        "default": {
+            "intrinsic":[[907.00244140625, 0, 647.125732421875],[0, 905.6820068359375, 372.9477844238281],[0, 0, 1]],
+            "height": 720,
+            "width": 1280 
+        },
+        "sponge_pick_place/1.0.0" :
+        {
+            "intrinsic":[[907.00244140625, 0, 647.125732421875],[0, 905.6820068359375, 372.9477844238281],[0, 0, 1]],
+            "height": 720,
+            "width": 1280 
+        },
+        "sponge_pick_place_from_basket/1.0.0" :
+        {
+            "intrinsic":[[907.00244140625, 0, 647.125732421875],[0, 905.6820068359375, 372.9477844238281],[0, 0, 1]],
+            "height": 720,
+            "width": 1280 
+        }
+    }
+
     tokenizer = _processor.tokenizer
     torch_dtype = torch.bfloat16 if training_args.bf16 else torch.float32
     
@@ -268,6 +304,11 @@ def main():
                 "linear", # projector
                 "position_embedding_head.0", "position_embedding_head.3" # ego3d
             ]
+        elif model_args.lora_target == "emb":
+            target_modules=[
+                "position_embedding_head.0", "position_embedding_head.3", # ego3d
+                "spatial_embed_tokens",
+            ]
         elif model_args.lora_target == "linear+emb":
             target_modules=[
                 "q_proj", "o_proj", "k_proj", "v_proj", "gate_proj", "up_proj", "down_proj", # com
@@ -338,6 +379,7 @@ def main():
         data_collator=concat_pad_data_collator,
         callbacks=[SaveProcessorCallback(processor=processor)],
     )
+    #trainer.add_callback(LogAllToWandbCallback())
 
     if training_args.do_train:
         checkpoint = None
@@ -350,6 +392,17 @@ def main():
 
         metrics = train_result.metrics
         metrics["train_samples"] = len(train_dataset)
+
+        def _scalars(d):
+            out = {}
+            for k, v in d.items():
+                if hasattr(v, "item"):
+                    v = v.item()
+                if isinstance(v, (int, float)):
+                    out[k] = float(v)
+            return out
+
+        #trainer.log({f"train/{k}": v for k, v in _scalars(metrics).items()})
 
         trainer.log_metrics("train", metrics)
         trainer.save_metrics("train", metrics)

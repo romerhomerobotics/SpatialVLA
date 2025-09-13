@@ -21,14 +21,14 @@ NODES=$((GPUS / GPUS_PER_NODE))
 PER_DEVICE_BATCH_SIZE=${PER_DEVICE_BATCH_SIZE:-32}
 BATCH_SIZE=${BATCH_SIZE:-$((GPUS * PER_DEVICE_BATCH_SIZE))}
 GRADIENT_ACC=$((BATCH_SIZE / PER_DEVICE_BATCH_SIZE / GPUS))  # -> 1
-mixture=banana_libero_like
+mixture=sponge_pick_place_basket_only
 #mixture=${mixture:-oxe_magic_soup_plus}
 NUM_WORKERS=${NUM_WORKERS:-1}
 shuffle_buffer_size=${shuffle_buffer_size:-8192}
 
 # ======= your core hyperparams =======
 lr=5e-4                               # yours
-epoch=5                                # yours
+epoch=3                               # your
 lora=32                                # keep (can lower to 8 for even less memory)
 lora_alpha=32                          # keep (can lower to 16)
 lora_target="linear+emb"
@@ -45,7 +45,7 @@ date_dir=$(date "+%Y-%m-%d")
 model_name_or_path=IPEC-COMMUNITY/spatialvla-4b-224-pt  # yours
 note=$(basename $model_name_or_path)_lr${lr}_bs${PER_DEVICE_BATCH_SIZE}_node$((GPUS / GPUS_PER_NODE))_gpu${GPUS}_r${lora}_a${lora_alpha}_ep${epoch}_${lora_target}
 # Set OUTPUT_DIR exactly to your target (bypass their auto dir)
-OUTPUT_DIR=/home/romer-vla-sim/model_weights/fine_tuned_vla/spatialvla/banana_overfit_adapt_emb_unfreeze_vision
+OUTPUT_DIR=/home/romer-vla-sim/model_weights/fine_tuned_vla/spatialvla/sponge_basket_only3_embonly
 mkdir -p $OUTPUT_DIR
 
 # ======= env =======
@@ -76,16 +76,16 @@ torchrun $TORCH_RUN_ARGS \
   --shuffle_buffer_size ${shuffle_buffer_size} \
   --obs_backward_steps 0 \
   --obs_backward_delta 1 \
-  --action_forward_steps 3 \
+  --action_forward_steps 4 \
   --flash_attn True \
-  --output_dir ${OUTPUT_DIR} \
+  --output-dir ${OUTPUT_DIR} \
   --overwrite_output_dir False \
-  --freeze_vision_tower False \
+  --freeze_vision_tower True \
   --dataloader_num_workers ${NUM_WORKERS} \
   --bf16 True \
   --tf32 True \
   --num_train_epochs ${epoch} \
-  --per_device_train_batch_size ${PER_DEVICE_BATCH_SIZE} \
+  --per_device_train_batch_size 4 \
   --gradient_accumulation_steps ${GRADIENT_ACC} \
   --save_strategy steps \
   --save_steps ${save_steps} \
@@ -94,11 +94,11 @@ torchrun $TORCH_RUN_ARGS \
   --weight_decay 0.0 \
   --warmup_ratio 0.005 \
   --lr_scheduler_type linear \
-  --logging_steps 100 \
+  --logging_steps 50 \
   --do_train True \
   --grad_checkpoint True \
   --deepspeed scripts/zero1.json \
-  --report_to tensorboard \
-  --log_level warning \
+  --report_to wandb \
+  --log_level warning 
 #  --freeze_vision_tower True
 

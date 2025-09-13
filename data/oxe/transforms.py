@@ -1132,6 +1132,56 @@ def banana_libero_dataset_transform(trajectory: Dict[str, Any]) -> Dict[str, Any
     ]  # 2D gripper state
     return trajectory
 
+def sponge_pick_place_dataset_transform(trajectory: Dict[str, Any]) -> Dict[str, Any]:
+    # gripper action is in -1 (open)...1 (close) --> clip to 0...1, flip --> +1 = open, 0 = close
+    gripper_action = trajectory["action"][:, -1:]
+    gripper_action = invert_gripper_actions(tf.clip_by_value(gripper_action, 0, 1))
+
+    trajectory["action"] = tf.concat(
+        [
+            trajectory["action"][:, :6],
+            gripper_action,
+        ],
+        axis=1,
+    )
+    trajectory["observation"]["EEF_state"] = trajectory["observation"]["state"][:, :6]
+    trajectory["observation"]["gripper_state"] = trajectory["observation"]["state"][
+        :, -2:
+    ]  # 2D gripper state
+    return trajectory
+
+def sponge_pick_place_from_basket_dataset_transform(trajectory: Dict[str, Any],
+                                                    binarize_gripper: bool = True) -> Dict[str, Any]:
+    """
+    Expect:
+      trajectory["action"] shape (T,7): [dx,dy,dz, droll,dpitch,dyaw, gripper_cmd]
+      trajectory["observation"]["state"] shape (T,7): [x,y,z, roll,pitch,yaw, gripper]
+    Makes:
+      observation["EEF_state"]   -> (T,6)
+      observation["gripper_state"] -> (T,1) in {0,1} if binarize_gripper else [0..1]
+      action last dim -> {0,1} if binarize_gripper else [0..1]
+    """
+    # --- actions ---
+    act = tf.cast(trajectory["action"], tf.float32)
+    if act.shape.rank is None or act.shape[-1] != 7:
+        raise ValueError(f"Expected action (T,7); got {act.shape}")
+    g_act = tf.clip_by_value(act[:, -1:], 0.0, 1.0)
+    if binarize_gripper:
+        g_act = tf.cast(g_act >= 0.5, tf.float32)
+    trajectory["action"] = tf.concat([act[:, :6], g_act], axis=1)  # still (T,7)
+
+    # --- states -> EEF_state (6) + gripper_state (1) ---
+    st = tf.cast(trajectory["observation"]["state"], tf.float32)
+    if st.shape.rank is None or st.shape[-1] != 7:
+        raise ValueError(f"Expected state (T,7); got {st.shape}")
+    trajectory["observation"]["EEF_state"] = st[:, :6]
+    g_state = tf.clip_by_value(st[:, -1:], 0.0, 1.0)
+    if binarize_gripper:
+        g_state = tf.cast(g_state >= 0.5, tf.float32)
+    trajectory["observation"]["gripper_state"] = g_state  # (T,1)
+
+    return trajectory
+
 # === Registry ===
 OXE_STANDARDIZATION_TRANSFORMS = {
     "bridge_oxe/0.1.0": bridge_oxe_dataset_transform,
@@ -1214,5 +1264,8 @@ OXE_STANDARDIZATION_TRANSFORMS = {
     ### OVERFIT Banana
     "banana_rlds/1.0.0": banana_transform,
     "banana_libero_like/1.0.0":banana_libero_dataset_transform,
+    ### OWN FINE-TUNING
+    "sponge_pick_place/1.0.0" : sponge_pick_place_dataset_transform,
+    "sponge_pick_place_from_basket/1.0.0" : sponge_pick_place_from_basket_dataset_transform
 
 }
